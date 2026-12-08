@@ -5,6 +5,7 @@ import responses
 
 from lambda_gha.start import StartLambdaLabs, resolve_ref_to_sha
 from lambda_gha.defaults import LAMBDA_API_BASE
+from lambda_gha.errors import AllCapacityExhaustedError, LaunchAttempt
 
 
 @pytest.fixture(scope="function")
@@ -13,8 +14,9 @@ def base_lambda_params():
     return {
         "api_key": "test-api-key",
         "gh_runner_tokens": ["test-token"],
-        "instance_type": "gpu_1x_a10",
-        "region": "us-south-1",
+        "check_availability": False,  # `create_instances` tests mock only the launch endpoint
+        "instance_types": ["gpu_1x_a10"],
+        "regions": ["us-south-1"],
         "repo": "Open-Athena/lambda-gha",
         "runner_grace_period": "60",
         "runner_release": "https://example.com/runner.tar.gz",
@@ -96,8 +98,12 @@ def test_create_instances_api_error(lambda_starter, monkeypatch):
         status=200,
     )
 
-    with pytest.raises(RuntimeError, match="Failed to launch instance"):
+    # A "capacity" error moves on to the next type/region; with only one option, all capacity is exhausted
+    with pytest.raises(AllCapacityExhaustedError) as exc_info:
         lambda_starter.create_instances()
+    assert exc_info.value.attempts == [
+        LaunchAttempt(instance_type="gpu_1x_a10", region="us-south-1", attempt=1, error="No capacity"),
+    ]
 
 
 def test_create_instances_missing_tokens(lambda_starter):
@@ -107,17 +113,17 @@ def test_create_instances_missing_tokens(lambda_starter):
         lambda_starter.create_instances()
 
 
-def test_create_instances_missing_instance_type(lambda_starter):
-    """Test that missing instance type raises an error"""
-    lambda_starter.instance_type = ""
-    with pytest.raises(ValueError, match="No instance type provided"):
+def test_create_instances_missing_instance_types(lambda_starter):
+    """Test that missing instance types raises an error"""
+    lambda_starter.instance_types = []
+    with pytest.raises(ValueError, match="^No instance types provided$"):
         lambda_starter.create_instances()
 
 
-def test_create_instances_missing_region(lambda_starter):
-    """Test that missing region raises an error"""
-    lambda_starter.region = ""
-    with pytest.raises(ValueError, match="No region provided"):
+def test_create_instances_missing_regions(lambda_starter):
+    """Test that missing regions raises an error"""
+    lambda_starter.regions = []
+    with pytest.raises(ValueError, match="^No regions provided$"):
         lambda_starter.create_instances()
 
 
